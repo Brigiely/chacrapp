@@ -1028,7 +1028,7 @@ function AboutPage() {
 
 function App() {
   const [page, setPage] = useState<Page>("inicio")
-  const [, setProductoElegido] = useState("PAPA")
+  const [productoElegido, setProductoElegido] = useState("PAPA")
   const currentLabel = useMemo(
     () => navigation.find((item) => item.id === page)?.label,
     [page],
@@ -1099,7 +1099,7 @@ function App() {
     onIr={navigate}
   />
 )}
-          {page === "precios" && <PaginaPrecios />}
+          {page === "precios" && <PaginaPrecios productoInicial={productoElegido} />}
           {page === "mapa" && <MapPage />}
           {page === "ofertas" && <OffersPage />}
 {page === "acerca" && <AboutPage />}
