@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react"
 import AcercaProyecto from "./AcercaProyecto";
 import MapaChacra from "./MapaChacra";
+import PaginaPrecios from "./PaginaPrecios"
+import PaginaInicio from "./PaginaInicio"
 
 type Page = "inicio" | "precios" | "mapa" | "ofertas" | "acerca" | "presentacion"
 type IconName = "home" | "chart" | "map" | "tag" | "info" | "leaf" | "calendar" | "chevron" | "arrowUp" | "arrowDown" | "search" | "phone" | "pin" | "weight" | "sprout" | "close" | "check"
@@ -750,7 +752,7 @@ function MapPage() {
           </div>
         </Panel>
         <Panel className="map-panel">
-          <MapaChacra />:
+          <MapaChacra />
         </Panel>
       </div>
     </>
@@ -1026,6 +1028,7 @@ function AboutPage() {
 
 function App() {
   const [page, setPage] = useState<Page>("inicio")
+  const [, setProductoElegido] = useState("PAPA")
   const currentLabel = useMemo(
     () => navigation.find((item) => item.id === page)?.label,
     [page],
@@ -1068,8 +1071,8 @@ function App() {
         </div>
         <div className="sidebar-footer">
           <span>Datos de</span>
-          <strong>MIDAGRI · INEI</strong>
-          <small>Versión 1.0 · 2025</small>
+          <strong>SISAP</strong>
+          <small>Versión 1.0 · 2026</small>
         </div>
       </aside>
       <main className={`main-content page-${page}`} aria-label={currentLabel}>
@@ -1087,8 +1090,16 @@ function App() {
           </div>
         </div>
         <div className="content-inner">
-          {page === "inicio" && <Dashboard />}
-          {page === "precios" && <PricesPage />}
+          {page === "inicio" && (
+  <PaginaInicio
+    onElegirProducto={(p) => {
+      setProductoElegido(p)
+      navigate("precios")
+    }}
+    onIr={navigate}
+  />
+)}
+          {page === "precios" && <PaginaPrecios />}
           {page === "mapa" && <MapPage />}
           {page === "ofertas" && <OffersPage />}
 {page === "acerca" && <AboutPage />}
