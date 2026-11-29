@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import AcercaProyecto from "./AcercaProyecto";
-import MapaChacra from "./MapaChacra";
+import MapaChacra, { type ResumenDepto, nombreMes } from "./MapaChacra";
 
 type Page = "inicio" | "precios" | "mapa" | "ofertas" | "acerca" | "presentacion"
 type IconName = "home" | "chart" | "map" | "tag" | "info" | "leaf" | "calendar" | "chevron" | "arrowUp" | "arrowDown" | "search" | "phone" | "pin" | "weight" | "sprout" | "close" | "check"
@@ -91,7 +91,7 @@ const icons: Record<IconName, React.ReactNode> = {
   check: <path d="m5 12 4 4L19 6" />,
 }
 
-function Icon({ name, size = 20 }: { name: IconName size?: number }) {
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   return (
     <svg
       width={size}
@@ -109,7 +109,7 @@ function Icon({ name, size = 20 }: { name: IconName size?: number }) {
   )
 }
 
-const navigation: { id: Page label: string mobile: string icon: IconName }[] = [
+const navigation: { id: Page; label: string; mobile: string; icon: IconName }[] = [
   { id: "inicio", label: "Inicio", mobile: "Inicio", icon: "home" },
   { id: "precios", label: "Precios", mobile: "Precios", icon: "chart" },
   { id: "mapa", label: "Mapa", mobile: "Mapa", icon: "map" },
@@ -298,22 +298,198 @@ function LineChart({ multi = false }: { multi?: boolean }) {
   )
 }
 
-function BarChart() {
-  const bars = [
-    { name: "Lima", value: 4.2, h: 73 },
-    { name: "Arequipa", value: 3.8, h: 64 },
-    { name: "Cusco", value: 3.4, h: 55 },
-    { name: "Chiclayo", value: 3.1, h: 48 },
-    { name: "Huancayo", value: 2.9, h: 43 },
-  ]
+// ---------- Datos de demostración del Inicio ----------
+// Serie diaria generada de forma determinista (no cambia al recargar).
+// Para usar datos reales, reemplaza solo la función priceOn().
+type PuntoPrecio = { fecha: string; precio: number }
+
+const DAY_MS = 86400000
+const toISO = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+const fromISO = (iso: string) => new Date(`${iso}T12:00:00`)
+const addDays = (iso: string, n: number) => toISO(new Date(fromISO(iso).getTime() + n * DAY_MS))
+
+const TODAY = toISO(new Date())
+const ANCHOR = "2025-01-01"
+
+const MESES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"]
+const MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre"]
+const dd = (d: Date) => String(d.getDate()).padStart(2, "0")
+const fmtCorto = (iso: string) => {
+  const d = fromISO(iso)
+  return `${dd(d)} ${MESES_CORTO[d.getMonth()]}`
+}
+const fmtLargo = (iso: string) => {
+  const d = fromISO(iso)
+  return `${dd(d)} de ${MESES_LARGO[d.getMonth()]}`
+}
+const fmtTooltip = (iso: string) => {
+  const d = fromISO(iso)
+  return `${dd(d)} ${MESES_CORTO[d.getMonth()].toUpperCase()} ${d.getFullYear()}`
+}
+
+const productBase: Record<string, number> = {
+  "Papa amarilla": 4.2,
+  "Palta Hass": 6.8,
+  "Quinua blanca": 7.35,
+  "Maíz choclo": 3.1,
+}
+const cityFactor: Record<string, number> = {
+  Lima: 1,
+  Arequipa: 0.9,
+  Cusco: 0.81,
+  Chiclayo: 0.74,
+  Huancayo: 0.69,
+}
+const marketCity: Record<string, string> = {
+  "Mercado Mayorista de Lima": "Lima",
+  "Mercado Moshoqueque": "Chiclayo",
+  "Mercado San Camilo": "Arequipa",
+}
+const SHARE_CHACRA = 0.58 // el agricultor recibe en promedio el 58 %
+
+const hash01 = (str: string) => {
+  let h = 2166136261
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return ((h >>> 0) % 10000) / 10000
+}
+
+const priceOn = (product: string, city: string, iso: string) => {
+  const t = (fromISO(iso).getTime() - fromISO(ANCHOR).getTime()) / DAY_MS
+  const wave = Math.sin(t / 9) * 0.04 + Math.sin(t / 31) * 0.07
+  const noise = (hash01(`${product}|${city}|${iso}`) - 0.5) * 0.05
+  const price = (productBase[product] ?? 4) * (cityFactor[city] ?? 1) * (1 + wave + noise)
+  return Math.round(price * 100) / 100
+}
+
+const seriesFor = (product: string, city: string, from: string, to: string): PuntoPrecio[] => {
+  const out: PuntoPrecio[] = []
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    out.push({ fecha: d, precio: priceOn(product, city, d) })
+  }
+  return out
+}
+
+// Promedio por semana (la semana empieza el lunes)
+const toWeekly = (daily: PuntoPrecio[]): PuntoPrecio[] => {
+  const grupos = new Map<string, number[]>()
+  daily.forEach((p) => {
+    const dow = (fromISO(p.fecha).getDay() + 6) % 7
+    const key = addDays(p.fecha, -dow)
+    grupos.set(key, [...(grupos.get(key) ?? []), p.precio])
+  })
+  return [...grupos.entries()].map(([fecha, v]) => ({
+    fecha,
+    precio: Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100) / 100,
+  }))
+}
+
+function PriceChart({ data, weekly }: { data: PuntoPrecio[]; weekly: boolean }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const n = data.length
+  if (n < 2) {
+    return (
+      <p style={{ padding: 24, color: "#6b7280" }}>
+        Elige un rango más amplio para ver la evolución del precio.
+      </p>
+    )
+  }
+  const active = Math.min(hover ?? n - 1, n - 1)
+  const prices = data.map((d) => d.precio)
+  const lo = Math.floor(Math.min(...prices) * 2) / 2
+  let hi = Math.ceil(Math.max(...prices) * 2) / 2
+  if (hi <= lo) hi = lo + 1
+  const xOf = (i: number) => 45 + (i / (n - 1)) * 539
+  const yOf = (p: number) => 205 - ((p - lo) / (hi - lo)) * 160
+  const points = data.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.precio).toFixed(1)}`).join(" ")
+  const decimales = hi - lo < 2 ? 2 : 1
+  const xLabels = [0, 1, 2, 3, 4, 5].map((k) => Math.round((k * (n - 1)) / 5))
+  const cur = data[active]
+  const prev = active > 0 ? data[active - 1] : null
+  const change = prev ? ((cur.precio - prev.precio) / prev.precio) * 100 : null
+  const hitW = Math.max(6, 539 / (n - 1))
+
+  return (
+    <div className="chart-wrap" onMouseLeave={() => setHover(null)}>
+      <svg
+        className="line-chart"
+        viewBox="0 0 620 230"
+        role="img"
+        aria-label="Gráfico de evolución de precios"
+      >
+        {[45, 85, 125, 165, 205].map((y) => (
+          <line key={y} x1="44" x2="592" y1={y} y2={y} className="gridline" />
+        ))}
+        {[45, 85, 125, 165, 205].map((y, i) => (
+          <text key={y} x="35" y={y + 3} textAnchor="end" className="axis-label">
+            {`S/ ${(hi - ((hi - lo) / 4) * i).toFixed(decimales)}`}
+          </text>
+        ))}
+        {xLabels.map((idx, k) => (
+          <text key={k} x={xOf(idx)} y="224" textAnchor="middle" className="axis-label">
+            {fmtCorto(data[idx].fecha)}
+          </text>
+        ))}
+        <defs>
+          <linearGradient id="chartFillDash" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#2E7D32" stopOpacity=".22" />
+            <stop offset="1" stopColor="#2E7D32" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={`M${points} L${xOf(n - 1)} 205 L45 205Z`} fill="url(#chartFillDash)" />
+        <polyline points={points} className="line primary" />
+        {data.map((d, i) => (
+          <g
+            key={d.fecha}
+            className="chart-hit"
+            onMouseEnter={() => setHover(i)}
+            onClick={() => setHover(i)}
+          >
+            <rect x={xOf(i) - hitW / 2} y="30" width={hitW} height="178" fill="transparent" />
+            {active === i && (
+              <>
+                <line x1={xOf(i)} x2={xOf(i)} y1="40" y2="205" className="focus-line" />
+                <circle cx={xOf(i)} cy={yOf(d.precio)} r="6" className="focus-dot" />
+              </>
+            )}
+          </g>
+        ))}
+      </svg>
+      <div
+        className="chart-tooltip"
+        style={{
+          left: `${Math.min(88, Math.max(12, (xOf(active) / 620) * 100))}%`,
+          top: `${Math.max(8, yOf(cur.precio) / 2.55 - 16)}px`,
+        }}
+      >
+        <small>{weekly ? `SEMANA DEL ${fmtTooltip(cur.fecha)}` : fmtTooltip(cur.fecha)}</small>
+        <strong>
+          S/ {cur.precio.toFixed(2)} <em>por kg</em>
+        </strong>
+        {change != null && (
+          <span>
+            {change >= 0 ? "▲" : "▼"} {Math.abs(change).toFixed(1)}% vs.{" "}
+            {weekly ? "semana anterior" : "día anterior"}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function BarChart({ bars }: { bars: { name: string; value: number; highlight: boolean }[] }) {
+  const max = Math.max(...bars.map((b) => b.value))
   return (
     <div className="bar-chart">
-      {bars.map((bar, index) => (
+      {bars.map((bar) => (
         <div className="bar-item" key={bar.name}>
-          <span className="bar-price">S/ {bar.value}</span>
+          <span className="bar-price">S/ {bar.value.toFixed(2)}</span>
           <div
-            className={`bar ${index === 0 ? "highlight" : ""}`}
-            style={{ height: `${bar.h}%` }}
+            className={`bar ${bar.highlight ? "highlight" : ""}`}
+            style={{ height: `${(bar.value / max) * 75}%` }}
           />
           <small>{bar.name}</small>
         </div>
@@ -322,35 +498,87 @@ function BarChart() {
   )
 }
 
+type Aplicados = { product: string; market: string; from: string; to: string }
+
 function Dashboard() {
+  const defaultFrom = addDays(TODAY, -29)
+  // Lo que el usuario está eligiendo (aún sin aplicar)
   const [product, setProduct] = useState(products[0])
+  const [market, setMarket] = useState(markets[0])
+  const [from, setFrom] = useState(defaultFrom)
+  const [to, setTo] = useState(TODAY)
+  // Lo que ya se aplicó: de aquí salen las tarjetas, el gráfico y las barras
+  const [applied, setApplied] = useState<Aplicados>({
+    product: products[0],
+    market: markets[0],
+    from: defaultFrom,
+    to: TODAY,
+  })
+  const [mode, setMode] = useState<"diario" | "semanal">("diario")
+
+  const rangeInvalid = !from || !to || from > to
+  const city = marketCity[applied.market] ?? "Lima"
+
+  const daily = useMemo(
+    () => seriesFor(applied.product, city, applied.from, applied.to),
+    [applied, city],
+  )
+  const chartData = mode === "semanal" ? toWeekly(daily) : daily
+
+  const last = daily[daily.length - 1]
+  const weekAgoPrice = priceOn(applied.product, city, addDays(applied.to, -7))
+  const diff = last.precio - weekAgoPrice
+  const pct = (diff / weekAgoPrice) * 100
+  const minP = daily.reduce((a, b) => (b.precio < a.precio ? b : a))
+  const maxP = daily.reduce((a, b) => (b.precio > a.precio ? b : a))
+  const esHoy = applied.to === TODAY
+
+  const bars = Object.keys(cityFactor)
+    .map((c) => ({
+      name: c,
+      value: priceOn(applied.product, c, applied.to),
+      highlight: c === city,
+    }))
+    .sort((a, b) => b.value - a.value)
+
   const metrics = [
     {
-      label: "Precio hoy",
-      value: "S/ 4.20",
+      label: esHoy ? "Precio hoy" : `Precio al ${fmtCorto(applied.to)}`,
+      value: `S/ ${last.precio.toFixed(2)}`,
       note: "por kilogramo",
       icon: "leaf" as IconName,
     },
     {
       label: "Variación semanal",
-      value: "+8.4%",
-      note: "Subió S/ 0.33",
-      icon: "arrowUp" as IconName,
-      positive: true,
+      value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
+      note: `${diff >= 0 ? "Subió" : "Bajó"} S/ ${Math.abs(diff).toFixed(2)}`,
+      icon: (diff >= 0 ? "arrowUp" : "arrowDown") as IconName,
+      positive: diff >= 0,
+      negative: diff < 0,
     },
     {
-      label: "Mínimo del mes",
-      value: "S/ 3.42",
-      note: "08 de marzo",
+      label: "Mínimo del período",
+      value: `S/ ${minP.precio.toFixed(2)}`,
+      note: fmtLargo(minP.fecha),
       icon: "arrowDown" as IconName,
     },
     {
-      label: "Máximo del mes",
-      value: "S/ 4.36",
-      note: "22 de marzo",
+      label: "Máximo del período",
+      value: `S/ ${maxP.precio.toFixed(2)}`,
+      note: fmtLargo(maxP.fecha),
       icon: "arrowUp" as IconName,
     },
   ]
+
+  const inputStyle: React.CSSProperties = {
+    border: "none",
+    background: "transparent",
+    font: "inherit",
+    color: "inherit",
+    outline: "none",
+    minWidth: 0,
+  }
+
   return (
     <>
       <header className="page-header">
@@ -370,15 +598,47 @@ function Dashboard() {
           options={products}
           onChange={setProduct}
         />
-        <SelectFilter label="Mercado" value={markets[0]} options={markets} />
+        <SelectFilter
+          label="Mercado"
+          value={market}
+          options={markets}
+          onChange={setMarket}
+        />
         <label className="select-filter date-filter">
           <span>Rango de fechas</span>
-          <div>
-            <Icon name="calendar" size={17} /> 01 mar — 25 mar 2025
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Icon name="calendar" size={17} />
+            <input
+              type="date"
+              style={inputStyle}
+              value={from}
+              max={to || TODAY}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+            {" — "}
+            <input
+              type="date"
+              style={inputStyle}
+              value={to}
+              min={from}
+              max={TODAY}
+              onChange={(e) => setTo(e.target.value)}
+            />
           </div>
         </label>
-        <button className="primary-button">Aplicar filtros</button>
+        <button
+          className="primary-button"
+          disabled={rangeInvalid}
+          onClick={() => setApplied({ product, market, from, to })}
+        >
+          Aplicar filtros
+        </button>
       </Panel>
+      {rangeInvalid && (
+        <small role="alert" style={{ color: "#b3261e" }}>
+          La fecha inicial debe ser anterior o igual a la final.
+        </small>
+      )}
       <div className="metrics-grid">
         {metrics.map((metric, index) => (
           <article className="metric-card" key={metric.label}>
@@ -387,8 +647,11 @@ function Dashboard() {
             </div>
             <span>{metric.label}</span>
             <strong>{metric.value}</strong>
-            <small className={metric.positive ? "positive" : ""}>
+            <small
+              className={metric.positive ? "positive" : metric.negative ? "negative" : ""}
+            >
               {metric.positive && "↑ "}
+              {metric.negative && "↓ "}
               {metric.note}
             </small>
           </article>
@@ -397,23 +660,33 @@ function Dashboard() {
       <div className="dashboard-grid">
         <Panel className="line-panel">
           <PanelHeading
-            title={`Evolución del precio — ${product}`}
-            subtitle="Precio promedio diario por kilogramo"
+            title={`Evolución del precio — ${applied.product}`}
+            subtitle={`Precio promedio ${mode === "semanal" ? "semanal" : "diario"} por kilogramo · ${fmtCorto(applied.from)} a ${fmtCorto(applied.to)}`}
             action={
               <div className="micro-tabs">
-                <button className="active">Diario</button>
-                <button>Semanal</button>
+                <button
+                  className={mode === "diario" ? "active" : ""}
+                  onClick={() => setMode("diario")}
+                >
+                  Diario
+                </button>
+                <button
+                  className={mode === "semanal" ? "active" : ""}
+                  onClick={() => setMode("semanal")}
+                >
+                  Semanal
+                </button>
               </div>
             }
           />
-          <LineChart />
+          <PriceChart data={chartData} weekly={mode === "semanal"} />
         </Panel>
         <Panel className="bar-panel">
           <PanelHeading
             title="Precio por mercado"
-            subtitle="Comparación de hoy"
+            subtitle={`${applied.product} · ${esHoy ? "comparación de hoy" : `al ${fmtCorto(applied.to)}`}`}
           />
-          <BarChart />
+          <BarChart bars={bars} />
         </Panel>
         <Panel className="share-panel">
           <div className="share-copy">
@@ -437,14 +710,14 @@ function Dashboard() {
           <div className="price-bridge">
             <div>
               <span>En chacra</span>
-              <strong>S/ 2.45</strong>
+              <strong>S/ {(last.precio * SHARE_CHACRA).toFixed(2)}</strong>
             </div>
             <i />
             <Icon name="chevron" />
             <i />
             <div>
               <span>Mayorista</span>
-              <strong>S/ 4.20</strong>
+              <strong>S/ {last.precio.toFixed(2)}</strong>
             </div>
           </div>
         </Panel>
@@ -506,7 +779,7 @@ function Heatmap() {
   )
 }
 
-function PricesPage() {
+function PricesPage({ onAddProduct }: { onAddProduct: () => void }) {
   const [query, setQuery] = useState("")
   const rows = latestPrices.filter(
     (row) =>
@@ -546,7 +819,9 @@ function PricesPage() {
             title="Comparar productos"
             subtitle="Evolución en S/ por kg"
             action={
-              <button className="outline-button">+ Agregar producto</button>
+              <button className="outline-button" onClick={onAddProduct}>
+                + Agregar producto
+              </button>
             }
           />
           <LineChart multi />
@@ -612,17 +887,11 @@ function PricesPage() {
 }
 
 const marketPins = [
-  {
-    name: "Mercado Mayorista de Lima",
-    city: "Lima",
-    price: "S/ 4.20",
-    x: 114,
-    y: 235,
-  },
-  { name: "Moshoqueque", city: "Chiclayo", price: "S/ 3.10", x: 91, y: 107 },
-  { name: "San Camilo", city: "Arequipa", price: "S/ 3.80", x: 171, y: 332 },
-  { name: "Vinocanchón", city: "Cusco", price: "S/ 3.40", x: 210, y: 269 },
-  { name: "Maltería", city: "Huancayo", price: "S/ 2.90", x: 157, y: 221 },
+  { name: "Mercado Mayorista de Lima", city: "Lima", dept: "Lima", price: "S/ 4.20", x: 114, y: 235 },
+  { name: "Moshoqueque", city: "Chiclayo", dept: "Lambayeque", price: "S/ 3.10", x: 91, y: 107 },
+  { name: "San Camilo", city: "Arequipa", dept: "Arequipa", price: "S/ 3.80", x: 171, y: 332 },
+  { name: "Vinocanchón", city: "Cusco", dept: "Cusco", price: "S/ 3.40", x: 210, y: 269 },
+  { name: "Maltería", city: "Huancayo", dept: "Junín", price: "S/ 2.90", x: 157, y: 221 },
 ]
 
 function PeruMap() {
@@ -691,7 +960,47 @@ function PeruMap() {
   )
 }
 
+// Productos que realmente existen en los datos del mapa (public/data/precios_mensual.json)
+const mapProducts = [
+  { label: "Papa", key: "PAPA" },
+  { label: "Cebolla", key: "CEBOLLA" },
+  { label: "Arroz cáscara", key: "ARROZ" },
+  { label: "Maíz choclo", key: "CHOCLO" },
+]
+
+const departments = [
+  "Todos los departamentos",
+  "Amazonas", "Áncash", "Apurímac", "Arequipa", "Ayacucho", "Cajamarca",
+  "Callao", "Cusco", "Huancavelica", "Huánuco", "Ica", "Junín",
+  "La Libertad", "Lambayeque", "Lima", "Loreto", "Madre de Dios",
+  "Moquegua", "Pasco", "Piura", "Puno", "San Martín", "Tacna",
+  "Tumbes", "Ucayali",
+]
+
+const normalizar = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+
 function MapPage() {
+  const [productLabel, setProductLabel] = useState(mapProducts[0].label)
+  const [department, setDepartment] = useState(departments[0])
+  const [heat, setHeat] = useState(true)
+  // Lo llena MapaChacra: departamentos con precio para el producto y mes elegidos
+  const [resumen, setResumen] = useState<ResumenDepto[]>([])
+  // Mes elegido y meses disponibles (los informa MapaChacra según el producto)
+  const [mes, setMes] = useState("")
+  const [meses, setMeses] = useState<string[]>([])
+
+  const productKey =
+    mapProducts.find((p) => p.label === productLabel)?.key ?? "PAPA"
+
+  const visibles = resumen
+    .filter(
+      (r) =>
+        department === departments[0] ||
+        normalizar(r.departamento) === normalizar(department),
+    )
+    .sort((a, b) => b.precio - a.precio)
+
   return (
     <>
       <header className="page-header compact-header">
@@ -707,63 +1016,104 @@ function MapPage() {
           <p>Ajusta tu búsqueda</p>
           <SelectFilter
             label="Producto"
-            value={products[0]}
-            options={products}
+            value={productLabel}
+            options={mapProducts.map((p) => p.label)}
+            onChange={setProductLabel}
           />
+          <label className="select-filter">
+            <span>Mes</span>
+            <select value={mes} onChange={(e) => setMes(e.target.value)}>
+              {[...meses].reverse().map((m) => (
+                <option key={m} value={m}>
+                  {nombreMes(m)}
+                </option>
+              ))}
+            </select>
+          </label>
           <SelectFilter
             label="Departamento"
-            value="Todos los departamentos"
-            options={[
-              "Todos los departamentos",
-              "Lima",
-              "Lambayeque",
-              "Arequipa",
-              "Cusco",
-              "Junín",
-            ]}
+            value={department}
+            options={departments}
+            onChange={setDepartment}
           />
           <div className="switch-row">
             <span>Mostrar mapa de calor</span>
-            <button className="switch active">
+            <button
+              className={`switch ${heat ? "active" : ""}`}
+              role="switch"
+              aria-checked={heat}
+              onClick={() => setHeat((h) => !h)}
+            >
               <i />
             </button>
           </div>
           <div className="market-count">
-            <strong>18</strong>
+            <strong>{visibles.length}</strong>
             <span>
-              mercados
+              departamentos
               <br />
-              encontrados
+              con precio
             </span>
           </div>
           <div className="mini-market-list">
-            {marketPins.slice(0, 3).map((pin) => (
-              <div key={pin.city}>
+            {visibles.slice(0, 4).map((r) => (
+              <div key={r.departamento}>
                 <i />
                 <span>
-                  <b>{pin.city}</b>
-                  <small>{pin.name}</small>
+                  <b>{r.departamento}</b>
+                  <small>Precio en chacra</small>
                 </span>
-                <strong>{pin.price}</strong>
+                <strong>S/ {r.precio.toFixed(2)}</strong>
               </div>
             ))}
+            {visibles.length === 0 && (
+              <small>No hay precios de este producto en esa zona.</small>
+            )}
           </div>
         </Panel>
         <Panel className="map-panel">
-          <MapaChacra />:
+          <MapaChacra
+            producto={productKey}
+            departamento={department}
+            mostrarCalor={heat}
+            mes={mes}
+            onResumen={setResumen}
+            onMeses={setMeses}
+            onMesAjustado={setMes}
+          />
         </Panel>
       </div>
     </>
   )
 }
 
+type Offer = {
+  id: number
+  product: string
+  qty: string
+  qtyKg: number          // cantidad en kg (para ordenar)
+  zone: string
+  date: string
+  price: string          // texto que se muestra
+  priceKg: number | null // precio por kg (null = a convenir), para ordenar
+  phone: string
+  initials: string
+  name: string
+  color: string
+  isNew?: boolean
+}
+
+// Teléfonos de ejemplo: reemplázalos por los reales
 const offerData = [
   {
     product: "Papa amarilla",
     qty: "1,200 kg",
+    qtyKg: 1200,
     zone: "Huancayo, Junín",
     date: "28 mar",
     price: "S/ 3.20 / kg",
+    priceKg: 3.2 as number | null,
+    phone: "987 654 321",
     initials: "JM",
     name: "Juan Mendoza",
     color: "yellow",
@@ -771,9 +1121,12 @@ const offerData = [
   {
     product: "Palta Hass",
     qty: "850 kg",
+    qtyKg: 850,
     zone: "Chao, La Libertad",
     date: "02 abr",
     price: "A convenir",
+    priceKg: null as number | null,
+    phone: "976 543 210",
     initials: "RL",
     name: "Rosa López",
     color: "green",
@@ -781,17 +1134,141 @@ const offerData = [
   {
     product: "Quinua blanca",
     qty: "500 kg",
+    qtyKg: 500,
     zone: "Ayacucho",
     date: "05 abr",
     price: "S/ 6.80 / kg",
+    priceKg: 6.8 as number | null,
+    phone: "965 432 109",
     initials: "AC",
     name: "Ana Cárdenas",
     color: "red",
   },
 ]
 
-function OffersPage() {
+const initialOffers: Offer[] = offerData.map((o, i) => ({ ...o, id: i + 1 }))
+
+const monthNames = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "set", "oct", "nov", "dic"]
+const formatDate = (iso: string) => {
+  if (!iso) return "Por definir"
+  const [, m, d] = iso.split("-")
+  return `${d} ${monthNames[Number(m) - 1]}`
+}
+
+const soloDigitos = (s: string) => s.replace(/\D/g, "")
+
+type OfferForm = {
+  product: string
+  qty: string
+  unit: string
+  price: string
+  negotiable: boolean
+  zone: string
+  date: string
+  phone: string
+}
+
+const emptyForm: OfferForm = {
+  product: "",
+  qty: "",
+  unit: "kg",
+  price: "",
+  negotiable: false,
+  zone: "",
+  date: "",
+  phone: "",
+}
+
+const sortOptions = ["Más recientes", "Menor precio", "Mayor cantidad"]
+
+function OffersPage({
+  offers,
+  onAdd,
+  focusForm,
+  onFocused,
+}: {
+  offers: Offer[]
+  onAdd: (offer: Offer) => void
+  focusForm: boolean
+  onFocused: () => void
+}) {
+  const [form, setForm] = useState<OfferForm>(emptyForm)
   const [sent, setSent] = useState(false)
+  const [error, setError] = useState("")
+  const [sortBy, setSortBy] = useState(sortOptions[0])
+  const [openContact, setOpenContact] = useState<number | null>(null)
+
+  const update = (field: keyof OfferForm, value: string | boolean) => {
+    setForm((prev) => ({ ...prev, [field]: value }))
+    setSent(false)
+    setError("")
+  }
+
+  // Ordena según la opción elegida ("Más recientes" = orden de la lista, lo nuevo va primero)
+  const sortedOffers = useMemo(() => {
+    const list = [...offers]
+    if (sortBy === "Menor precio") {
+      // las "A convenir" van al final
+      list.sort((a, b) => (a.priceKg ?? Infinity) - (b.priceKg ?? Infinity))
+    } else if (sortBy === "Mayor cantidad") {
+      list.sort((a, b) => b.qtyKg - a.qtyKg)
+    }
+    return list
+  }, [offers, sortBy])
+
+  // Si llegamos desde "+ Agregar producto", baja al formulario
+  useEffect(() => {
+    if (!focusForm) return
+    const t = setTimeout(() => {
+      document
+        .getElementById("offer-form")
+        ?.scrollIntoView({ behavior: "smooth" })
+      onFocused()
+    }, 150)
+    return () => clearTimeout(t)
+  }, [focusForm])
+
+  const handleSubmit = () => {
+    const qtyNum = Number(form.qty)
+    const priceNum = Number(form.price)
+    if (!form.product || !(qtyNum > 0) || !form.zone) {
+      setError("Completa producto, cantidad y zona.")
+      return
+    }
+    if (!form.negotiable && !(priceNum > 0)) {
+      setError("Ingresa tu precio o marca “A convenir”.")
+      return
+    }
+    if (soloDigitos(form.phone).length < 9) {
+      setError("Ingresa un teléfono de 9 dígitos.")
+      return
+    }
+    const porKg = form.unit === "kg"
+    onAdd({
+      id: Date.now(),
+      product: form.product,
+      qty: `${qtyNum.toLocaleString("es-PE")} ${form.unit}`,
+      qtyKg: porKg ? qtyNum : qtyNum * 1000,
+      zone: form.zone,
+      date: formatDate(form.date),
+      price: form.negotiable
+        ? "A convenir"
+        : `S/ ${priceNum.toFixed(2)} / ${porKg ? "kg" : "tonelada"}`,
+      priceKg: form.negotiable ? null : porKg ? priceNum : priceNum / 1000,
+      phone: form.phone,
+      initials: "TÚ",
+      name: "Tu oferta",
+      color: "green",
+      isNew: true,
+    })
+    setForm(emptyForm)
+    setSent(true)
+    setSortBy(sortOptions[0]) // para que la nueva oferta se vea arriba
+    document
+      .getElementById("offer-cards")
+      ?.scrollIntoView({ behavior: "smooth" })
+  }
+
   return (
     <>
       <header className="page-header">
@@ -821,51 +1298,69 @@ function OffersPage() {
             action={
               <SelectFilter
                 label="Ordenar por"
-                value="Más recientes"
-                options={["Más recientes", "Menor precio", "Mayor cantidad"]}
+                value={sortBy}
+                options={sortOptions}
+                onChange={setSortBy}
               />
             }
           />
-          <div className="offer-cards">
-            {offerData.map((offer) => (
-              <article className="offer-card" key={offer.product}>
-                <div className={`product-illustration ${offer.color}`}>
-                  <Icon name="sprout" size={28} />
-                </div>
-                <div className="offer-main">
-                  <span className="available">DISPONIBLE</span>
-                  <h3>{offer.product}</h3>
-                  <div className="offer-meta">
-                    <span>
-                      <Icon name="weight" size={15} />
-                      {offer.qty}
-                    </span>
-                    <span>
-                      <Icon name="pin" size={15} />
-                      {offer.zone}
-                    </span>
-                    <span>
-                      <Icon name="calendar" size={15} />
-                      Cosecha: {offer.date}
-                    </span>
+          <div className="offer-cards" id="offer-cards">
+            {sortedOffers.map((offer) => {
+              const abierto = openContact === offer.id
+              const digitos = soloDigitos(offer.phone)
+              const whatsapp = `https://wa.me/${digitos.length === 9 ? "51" : ""}${digitos}`
+              return (
+                <article className="offer-card" key={offer.id}>
+                  <div className={`product-illustration ${offer.color}`}>
+                    <Icon name="sprout" size={28} />
                   </div>
-                  <div className="farmer">
-                    <i>{offer.initials}</i>
-                    <span>
-                      <b>{offer.name}</b>
-                      <small>Agricultor verificado</small>
+                  <div className="offer-main">
+                    <span className="available">
+                      {offer.isNew ? "NUEVA · DISPONIBLE" : "DISPONIBLE"}
                     </span>
+                    <h3>{offer.product}</h3>
+                    <div className="offer-meta">
+                      <span>
+                        <Icon name="weight" size={15} />
+                        {offer.qty}
+                      </span>
+                      <span>
+                        <Icon name="pin" size={15} />
+                        {offer.zone}
+                      </span>
+                      <span>
+                        <Icon name="calendar" size={15} />
+                        Cosecha: {offer.date}
+                      </span>
+                    </div>
+                    <div className="farmer">
+                      <i>{offer.initials}</i>
+                      <span>
+                        <b>{offer.name}</b>
+                        <small>Agricultor verificado</small>
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <div className="offer-action">
-                  <strong>{offer.price}</strong>
-                  <button>
-                    <Icon name="phone" size={17} />
-                    Contactar
-                  </button>
-                </div>
-              </article>
-            ))}
+                  <div className="offer-action">
+                    <strong>{offer.price}</strong>
+                    <button
+                      onClick={() => setOpenContact(abierto ? null : offer.id)}
+                    >
+                      <Icon name="phone" size={17} />
+                      {abierto ? offer.phone : "Contactar"}
+                    </button>
+                    {abierto && (
+                      <div style={{ display: "flex", gap: 12, fontSize: 12, marginTop: 6 }}>
+                        <a href={`tel:+51${digitos}`}>Llamar</a>
+                        <a href={whatsapp} target="_blank" rel="noreferrer">
+                          WhatsApp
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
           </div>
         </Panel>
         <Panel className="offer-form">
@@ -878,41 +1373,99 @@ function OffersPage() {
           </div>
           <label>
             Producto
-            <select>
-              <option>Selecciona un producto</option>
+            <select
+              value={form.product}
+              onChange={(e) => update("product", e.target.value)}
+            >
+              <option value="">Selecciona un producto</option>
               {products.map((p) => (
-                <option key={p}>{p}</option>
+                <option key={p} value={p}>
+                  {p}
+                </option>
               ))}
             </select>
           </label>
           <div className="form-row">
             <label>
               Cantidad
-              <input placeholder="Ej. 500" />
+              <input
+                type="number"
+                min="1"
+                placeholder="Ej. 500"
+                value={form.qty}
+                onChange={(e) => update("qty", e.target.value)}
+              />
             </label>
             <label>
               Unidad
-              <select>
-                <option>kg</option>
-                <option>toneladas</option>
+              <select
+                value={form.unit}
+                onChange={(e) => update("unit", e.target.value)}
+              >
+                <option value="kg">kg</option>
+                <option value="toneladas">toneladas</option>
               </select>
             </label>
           </div>
           <label>
+            Precio (S/ por {form.unit === "kg" ? "kg" : "tonelada"})
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="Ej. 3.20"
+              value={form.price}
+              disabled={form.negotiable}
+              onChange={(e) => update("price", e.target.value)}
+            />
+          </label>
+          <label
+            style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}
+          >
+            <input
+              type="checkbox"
+              style={{ width: "auto" }}
+              checked={form.negotiable}
+              onChange={(e) => {
+                update("negotiable", e.target.checked)
+                if (e.target.checked) update("price", "")
+              }}
+            />
+            A convenir (lo acuerdo con el comprador)
+          </label>
+          <label>
             Zona o distrito
-            <input placeholder="Ej. Huancayo, Junín" />
+            <input
+              placeholder="Ej. Huancayo, Junín"
+              value={form.zone}
+              onChange={(e) => update("zone", e.target.value)}
+            />
           </label>
           <label>
             Fecha de cosecha
-            <input type="date" />
+            <input
+              type="date"
+              value={form.date}
+              onChange={(e) => update("date", e.target.value)}
+            />
           </label>
           <label>
             Teléfono de contacto
-            <input placeholder="Ej. 987 654 321" type="tel" />
+            <input
+              type="tel"
+              placeholder="Ej. 987 654 321"
+              value={form.phone}
+              onChange={(e) => update("phone", e.target.value)}
+            />
           </label>
+          {error && (
+            <small className="form-note" style={{ color: "#b3261e" }}>
+              {error}
+            </small>
+          )}
           <button
             className="primary-button submit-offer"
-            onClick={() => setSent(true)}
+            onClick={handleSubmit}
           >
             {sent ? (
               <>
@@ -1025,15 +1578,28 @@ function AboutPage() {
 }
 
 function App() {
+  // 1) Estados
   const [page, setPage] = useState<Page>("inicio")
+  const [focusForm, setFocusForm] = useState(false)
+  const [offers, setOffers] = useState<Offer[]>(initialOffers)
+
+  // 2) Valores calculados
   const currentLabel = useMemo(
     () => navigation.find((item) => item.id === page)?.label,
     [page],
   )
+
+  // 3) Funciones
   const navigate = (next: Page) => {
     setPage(next)
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
+
+  const goToPublish = () => {
+    setPage("ofertas") // sin navigate(): queremos ir al formulario, no arriba
+    setFocusForm(true)
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -1088,13 +1654,20 @@ function App() {
         </div>
         <div className="content-inner">
           {page === "inicio" && <Dashboard />}
-          {page === "precios" && <PricesPage />}
+          {page === "precios" && <PricesPage onAddProduct={goToPublish} />}
           {page === "mapa" && <MapPage />}
-          {page === "ofertas" && <OffersPage />}
-{page === "acerca" && <AboutPage />}
-{page === "presentacion" && (
-  <AcercaProyecto onVolver={() => navigate("inicio")} />
-)}
+          {page === "ofertas" && (
+            <OffersPage
+              offers={offers}
+              onAdd={(offer) => setOffers((prev) => [offer, ...prev])}
+              focusForm={focusForm}
+              onFocused={() => setFocusForm(false)}
+            />
+          )}
+          {page === "acerca" && <AboutPage />}
+          {page === "presentacion" && (
+            <AcercaProyecto onVolver={() => navigate("inicio")} />
+          )}
         </div>
       </main>
       <nav className="mobile-nav">
