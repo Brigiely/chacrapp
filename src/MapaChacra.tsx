@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { MapContainer, TileLayer, GeoJSON } from "react-leaflet";
+import { MapContainer, TileLayer, GeoJSON, useMap } from "react-leaflet";
+import L from "leaflet";
 import type { Layer, PathOptions } from "leaflet";
 import type { Feature, FeatureCollection } from "geojson";
 import "leaflet/dist/leaflet.css";
@@ -18,22 +19,55 @@ type Registro = {
 
 type Meta = { fuente: string; ultimo_dato: string; primer_mes: string; minorista_desde: string };
 
-const PRODUCTOS = ["PAPA", "CEBOLLA", "ARROZ", "CHOCLO"];
-const NOMBRES: Record<string, string> = { PAPA: "Papa", CEBOLLA: "Cebolla", ARROZ: "Arroz cáscara", CHOCLO: "Maíz choclo" };
-const COLORES = ["#e5f0d8", "#bcd99a", "#8dbd62", "#5a9a3a", "#2f6f26"]; // de menor a mayor precio
-const SIN_DATO = "#d9d9d9";
+// Lo que MapaChacra le avisa a App: departamentos con precio para el producto y mes elegidos
+export type ResumenDepto = { departamento: string; precio: number };
+
+type Props = {
+  producto: string;       // clave: "PAPA" | "CEBOLLA" | "ARROZ" | "CHOCLO" (viene del filtro de App)
+  departamento: string;   // "Todos los departamentos" o el nombre de un departamento
+  mostrarCalor: boolean;  // true = gradiente por precio, false = verde plano (solo disponibilidad)
+  mes: string;            // mes elegido en "Filtrar mercados" (formato "2020-02")
+  onResumen?: (items: ResumenDepto[]) => void;
+  onMeses?: (meses: string[]) => void;      // meses disponibles para el producto elegido
+  onMesAjustado?: (mes: string) => void;    // pide a App cambiar el mes si no existe para este producto
+};
+
+const TODOS = "Todos los departamentos";
+const COLORES = ["#f2dfa0", "#e2c071", "#cc9f48", "#a8782a", "#6f4a14"]; // mostaza: de menor a mayor precio
+const COLOR_PLANO = "#B8862B"; // mostaza amarronado: mapa de calor apagado (no se confunde con el verde del mapa)
+const SIN_DATO = "#e6e0cf"; // arena cálida, del mismo tono del fondo de la app (antes gris)
 
 const fmt = (n: number | null | undefined) => (n == null ? "sin dato" : `S/ ${n.toFixed(2)}`);
-const nombreMes = (m: string) =>
-  new Date(`${m}-15T12:00:00`).toLocaleDateString("es-PE", { month: "long", year: "numeric" });
+export const nombreMes = (m: string) => {
+  const t = new Date(`${m}-15T12:00:00`).toLocaleDateString("es-PE", { month: "long", year: "numeric" });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
 
-export default function MapaChacra() {
+// Compara nombres sin tildes ni mayúsculas ("JUNIN" = "Junín")
+const norm = (s: string | null | undefined) =>
+  (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+const titulo = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+// Mueve el mapa al departamento elegido (o vuelve a todo el Perú)
+function AjustarVista({ geo, departamento }: { geo: FeatureCollection; departamento: string }) {
+  const map = useMap();
+  useEffect(() => {
+    if (departamento === TODOS) {
+      map.setView([-9.2, -75], 5);
+      return;
+    }
+    const f = geo.features.find((x) => norm(x.properties?.NOMBDEP) === norm(departamento));
+    if (f) map.fitBounds(L.geoJSON(f as any).getBounds(), { padding: [30, 30] });
+  }, [departamento, geo, map]);
+  return null;
+}
+
+export default function MapaChacra({ producto, departamento, mostrarCalor, mes, onResumen, onMeses, onMesAjustado }: Props) {
   const [datos, setDatos] = useState<Registro[]>([]);
   const [geo, setGeo] = useState<FeatureCollection | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [producto, setProducto] = useState("PAPA");
-  const [mes, setMes] = useState("");
 
   useEffect(() => {
     Promise.all([
@@ -58,7 +92,11 @@ export default function MapaChacra() {
 
   // Si el mes elegido no existe para este producto, usa el último disponible
   useEffect(() => {
-    if (meses.length && !meses.includes(mes)) setMes(meses[meses.length - 1]);
+    onMeses?.(meses);
+  }, [meses]);
+
+  useEffect(() => {
+    if (meses.length && !meses.includes(mes)) onMesAjustado?.(meses[meses.length - 1]);
   }, [meses, mes]);
 
   const porDepto = useMemo(() => {
@@ -66,6 +104,18 @@ export default function MapaChacra() {
     datos.filter((r) => r.producto === producto && r.mes === mes).forEach((r) => mapa.set(r.departamento, r));
     return mapa;
   }, [datos, producto, mes]);
+
+  // Departamentos con precio: se lo avisamos a App para el contador y la lista de la izquierda
+  const resumen = useMemo<ResumenDepto[]>(
+    () =>
+      [...porDepto.values()]
+        .filter((r) => r.chacra != null)
+        .map((r) => ({ departamento: titulo(r.departamento), precio: r.chacra as number })),
+    [porDepto]
+  );
+  useEffect(() => {
+    onResumen?.(resumen);
+  }, [resumen]);
 
   // Cortes de color en 5 tramos iguales entre el mínimo y el máximo del mes
   const { min, max } = useMemo(() => {
@@ -79,23 +129,42 @@ export default function MapaChacra() {
     return COLORES[Math.min(COLORES.length - 1, Math.floor(t * COLORES.length))];
   };
 
-  const estilo = (f?: Feature): PathOptions => ({
-    fillColor: color(porDepto.get(f?.properties?.NOMBDEP)?.chacra),
-    fillOpacity: 0.9,
-    color: "#ffffff",
-    weight: 1,
-  });
+  const estilo = (f?: Feature): PathOptions => {
+    const nombre: string | undefined = f?.properties?.NOMBDEP;
+    const precio = nombre ? porDepto.get(nombre)?.chacra : null;
+    const seleccionado = departamento !== TODOS && norm(nombre) === norm(departamento);
+    const activo = departamento === TODOS || seleccionado;
+
+    // Sin dato: el departamento queda transparente y deja ver el mapa de fondo (se mimetiza).
+    // Solo se tiñe suavemente si es el departamento elegido, para que se note la selección.
+    if (precio == null) {
+      return {
+        fillColor: SIN_DATO,
+        fillOpacity: seleccionado ? 0.35 : 0,
+        color: "#6f7468",
+        opacity: activo ? 0.55 : 0.25,
+        weight: seleccionado ? 1.8 : 0.7,
+      };
+    }
+
+    return {
+      fillColor: mostrarCalor ? color(precio) : COLOR_PLANO,
+      fillOpacity: activo ? 0.9 : 0.25, // los departamentos no elegidos se atenúan
+      color: "#ffffff",
+      weight: activo ? 1.5 : 0.8,
+    };
+  };
 
   const alCrearCapa = (f: Feature, capa: Layer) => {
     const nombre: string = f.properties?.NOMBDEP;
     const r = porDepto.get(nombre);
-    const titulo = nombre.charAt(0) + nombre.slice(1).toLowerCase();
+    const t = titulo(nombre);
     const html = r
-      ? `<strong>${titulo}</strong><br/>Chacra: ${fmt(r.chacra)}<br/>Mayorista: ${fmt(r.mayorista)}<br/>Minorista: ${fmt(r.minorista)}` +
+      ? `<strong>${t}</strong><br/>Chacra: ${fmt(r.chacra)}<br/>Mayorista: ${fmt(r.mayorista)}<br/>Minorista: ${fmt(r.minorista)}` +
         (r.pct_vs_minorista != null
           ? `<br/>Al agricultor le llega el ${Math.round(r.pct_vs_minorista * 100)} % del precio minorista`
           : "")
-      : `<strong>${titulo}</strong><br/>Sin dato en la fuente`;
+      : `<strong>${t}</strong><br/>Sin dato en la fuente`;
     capa.bindTooltip(html, { sticky: true });
   };
 
@@ -108,30 +177,7 @@ export default function MapaChacra() {
   }));
 
   return (
-    <section style={{ display: "grid", gap: 12 }}>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-        <label>
-          Producto{" "}
-          <select value={producto} onChange={(e) => setProducto(e.target.value)}>
-            {PRODUCTOS.map((p) => (
-              <option key={p} value={p}>
-                {NOMBRES[p]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Mes{" "}
-          <select value={mes} onChange={(e) => setMes(e.target.value)}>
-            {[...meses].reverse().map((m) => (
-              <option key={m} value={m}>
-                {nombreMes(m)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
+    <section style={{ display: "grid", gap: 10, padding: 16 }}>
       <div style={{ position: "relative" }}>
         <MapContainer
           center={[-9.2, -75]}
@@ -143,25 +189,40 @@ export default function MapaChacra() {
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
-          {/* key: fuerza a redibujar los polígonos cuando cambian producto o mes */}
-          <GeoJSON key={`${producto}-${mes}`} data={geo} style={estilo} onEachFeature={alCrearCapa} />
+          {/* key: fuerza a redibujar los polígonos cuando cambia cualquier filtro */}
+          <GeoJSON
+            key={`${producto}-${mes}-${mostrarCalor}-${departamento}`}
+            data={geo}
+            style={estilo}
+            onEachFeature={alCrearCapa}
+          />
+          <AjustarVista geo={geo} departamento={departamento} />
         </MapContainer>
 
         <div
           style={{
-            position: "absolute", right: 12, bottom: 24, zIndex: 1000, background: "#fff",
+            position: "absolute", left: 12, bottom: 24, zIndex: 1000, background: "#fff",
             padding: "8px 10px", borderRadius: 6, fontSize: 12, boxShadow: "0 1px 4px rgba(0,0,0,.25)",
           }}
         >
-          <div style={{ marginBottom: 4 }}>Precio en chacra (S/ por kg)</div>
-          {pasos.map((p) => (
-            <div key={p.c} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ width: 14, height: 14, background: p.c, display: "inline-block" }} />
-              desde {p.desde.toFixed(2)}
+          {mostrarCalor && isFinite(min) ? (
+            <>
+              <div style={{ marginBottom: 4 }}>Precio en chacra (S/ por kg)</div>
+              {pasos.map((p) => (
+                <div key={p.c} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 14, height: 14, background: p.c, display: "inline-block" }} />
+                  desde {p.desde.toFixed(2)}
+                </div>
+              ))}
+            </>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={{ width: 14, height: 14, background: COLOR_PLANO, display: "inline-block" }} />
+              con precio disponible
             </div>
-          ))}
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ width: 14, height: 14, background: SIN_DATO, display: "inline-block" }} />
+            <span style={{ width: 14, height: 14, background: "transparent", border: "1px solid #6f7468", boxSizing: "border-box", display: "inline-block" }} />
             sin dato en la fuente
           </div>
         </div>
