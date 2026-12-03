@@ -4,7 +4,7 @@ import MapaChacra, { type ResumenDepto, nombreMes } from "./MapaChacra";
 import PaginaInicio from "./PaginaInicio"
 import PaginaPrecios from "./PaginaPrecios"
 
-type Page = "inicio" | "precios" | "mapa" | "ofertas" | "acerca" | "presentacion"
+type Page = "inicio" | "precios" | "mapa" | "rentabilidad" | "alertas" | "presentacion"
 type IconName = "home" | "chart" | "map" | "tag" | "info" | "leaf" | "calendar" | "chevron" | "arrowUp" | "arrowDown" | "search" | "phone" | "pin" | "weight" | "sprout" | "close" | "check"
 
 const icons: Record<IconName, React.ReactNode> = {
@@ -115,14 +115,19 @@ const navigation: { id: Page; label: string; mobile: string; icon: IconName }[] 
   { id: "inicio", label: "Inicio", mobile: "Inicio", icon: "home" },
   { id: "precios", label: "Precios", mobile: "Precios", icon: "chart" },
   { id: "mapa", label: "Mapa", mobile: "Mapa", icon: "map" },
-  { id: "ofertas", label: "Ofertas", mobile: "Ofertas", icon: "tag" },
   {
-    id: "acerca",
-    label: "Acerca del proyecto",
-    mobile: "Acerca",
+    id: "rentabilidad",
+    label: "Calculadora de Rentabilidad y Valor de Cosecha",
+    mobile: "Rentabilidad",
+    icon: "chart",
+  },
+  {
+    id: "alertas",
+    label: "Panel de Alertas y Oportunidades de Mercado",
+    mobile: "Alertas",
     icon: "info",
   },
-]
+];
 
 const products = ["Papa amarilla", "Palta Hass", "Quinua blanca", "Maíz choclo"]
 const markets = [
@@ -1667,15 +1672,8 @@ function App() {
 )}
 {page === "precios" && <PaginaPrecios productoInicial={productoElegido} />}
           {page === "mapa" && <MapPage />}
-          {page === "ofertas" && (
-            <OffersPage
-              offers={offers}
-              onAdd={(offer) => setOffers((prev) => [offer, ...prev])}
-              focusForm={focusForm}
-              onFocused={() => setFocusForm(false)}
-            />
-          )}
-          {page === "acerca" && <AboutPage />}
+          {page === "rentabilidad" && <CalculadoraRentabilidad />}
+          {page === "alertas" && <PanelAlertas />}
           {page === "presentacion" && (
             <AcercaProyecto onVolver={() => navigate("inicio")} />
           )}
