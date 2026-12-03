@@ -4,6 +4,8 @@ import L from "leaflet";
 import type { Layer, PathOptions } from "leaflet";
 import type { Feature, FeatureCollection } from "geojson";
 import "leaflet/dist/leaflet.css";
+import PaginaInicio from "./PaginaInicio"
+import PaginaPrecios from "./PaginaPrecios"
 
 type Registro = {
   mes: string;

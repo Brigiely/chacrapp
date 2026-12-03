@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import AcercaProyecto from "./AcercaProyecto";
 import MapaChacra, { type ResumenDepto, nombreMes } from "./MapaChacra";
+import PaginaInicio from "./PaginaInicio"
+import PaginaPrecios from "./PaginaPrecios"
 
 type Page = "inicio" | "precios" | "mapa" | "ofertas" | "acerca" | "presentacion"
 type IconName = "home" | "chart" | "map" | "tag" | "info" | "leaf" | "calendar" | "chevron" | "arrowUp" | "arrowDown" | "search" | "phone" | "pin" | "weight" | "sprout" | "close" | "check"
@@ -1580,6 +1582,7 @@ function AboutPage() {
 function App() {
   // 1) Estados
   const [page, setPage] = useState<Page>("inicio")
+  const [productoElegido, setProductoElegido] = useState("PAPA")
   const [focusForm, setFocusForm] = useState(false)
   const [offers, setOffers] = useState<Offer[]>(initialOffers)
 
@@ -1653,8 +1656,16 @@ function App() {
           </div>
         </div>
         <div className="content-inner">
-          {page === "inicio" && <Dashboard />}
-          {page === "precios" && <PricesPage onAddProduct={goToPublish} />}
+         {page === "inicio" && (
+  <PaginaInicio
+    onElegirProducto={(p) => {
+      setProductoElegido(p)
+      navigate("precios")
+    }}
+    onIr={navigate}
+  />
+)}
+{page === "precios" && <PaginaPrecios productoInicial={productoElegido} />}
           {page === "mapa" && <MapPage />}
           {page === "ofertas" && (
             <OffersPage
