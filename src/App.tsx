@@ -3,7 +3,8 @@ import AcercaProyecto from "./AcercaProyecto";
 import MapaChacra, { type ResumenDepto, nombreMes } from "./MapaChacra";
 import PaginaInicio from "./PaginaInicio"
 import PaginaPrecios from "./PaginaPrecios"
-
+import CalculadoraRentabilidad from "./CalculadoraRentabilidad"
+import PanelAlertas from "./PanelAlertas"
 type Page = "inicio" | "precios" | "mapa" | "rentabilidad" | "alertas" | "presentacion"
 type IconName = "home" | "chart" | "map" | "tag" | "info" | "leaf" | "calendar" | "chevron" | "arrowUp" | "arrowDown" | "search" | "phone" | "pin" | "weight" | "sprout" | "close" | "check"
 

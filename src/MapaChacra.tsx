@@ -237,3 +237,4 @@ export default function MapaChacra({ producto, departamento, mostrarCalor, mes, 
       )}
     </section>
   );
+}
