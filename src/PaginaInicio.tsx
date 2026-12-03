@@ -9,7 +9,7 @@ import { NOMBRE_PRODUCTO, PRODUCTOS, soles, usePrecios, type Semanal } from "./d
 // la pantalla se ve bien igual (fondo de color y degradado).
 // ---------------------------------------------------------------------------
 
-const IMAGEN_PORTADA = "/img/portada.jpg"
+const IMAGEN_PORTADA = "/agricultor-atardecer.jpg"
 const IMAGENES: Record<string, string> = {
   PAPA: "/img/papa.jpg",
   CEBOLLA: "/img/cebolla.jpg",
